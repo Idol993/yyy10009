@@ -15,6 +15,11 @@ type EngineState = {
   listeners: Set<() => void>;
   lastTargets: Array<{ x: number; y: number }>;
   pendingUnitCount: number | null;
+  dirtyTileCount: number;
+  flowUpdateScheduled: boolean;
+  flowUpdateTimer: number | null;
+  forceFullOnNextCompute: boolean;
+  lastFlowComputeTime: number;
 };
 
 const state: EngineState = {
@@ -26,6 +31,11 @@ const state: EngineState = {
   listeners: new Set(),
   lastTargets: [{ x: Math.floor(MAP_SIZE / 2), y: Math.floor(MAP_SIZE / 2) }],
   pendingUnitCount: null,
+  dirtyTileCount: 0,
+  flowUpdateScheduled: false,
+  flowUpdateTimer: null,
+  forceFullOnNextCompute: false,
+  lastFlowComputeTime: 0,
 };
 
 let currentFlowStats: FlowStats | null = null;
@@ -82,6 +92,54 @@ export function setSimParamsEngine(params: Partial<SimParams>) {
   const next: SimParams = { ...store.simParams, ...params };
   store.setSimParams(next);
   send({ type: 'SET_PARAMS', params: next });
+}
+
+function executeFlowCompute() {
+  if (!state.worker) return;
+  state.flowUpdateScheduled = false;
+  state.flowUpdateTimer = null;
+  state.lastFlowComputeTime = performance.now();
+
+  const store = useGameStore.getState();
+  const threshold = store.simParams.incrementalThreshold;
+
+  if (state.forceFullOnNextCompute || state.dirtyTileCount > threshold) {
+    send({ type: 'COMPUTE_FLOW_FIELD', targets: state.lastTargets });
+  } else {
+    send({ type: 'INCREMENTAL_UPDATE', targets: state.lastTargets });
+  }
+
+  state.forceFullOnNextCompute = false;
+  state.dirtyTileCount = 0;
+}
+
+function scheduleFlowUpdate(forceFull: boolean = false) {
+  if (!state.worker || !state.ready) return;
+
+  if (forceFull) {
+    state.forceFullOnNextCompute = true;
+  }
+
+  if (state.flowUpdateScheduled) return;
+
+  const store = useGameStore.getState();
+  const hz = store.simParams.flowUpdateHz;
+  const minIntervalMs = 1000 / Math.max(1, Math.min(240, hz));
+  const now = performance.now();
+  const elapsed = now - state.lastFlowComputeTime;
+  const waitMs = Math.max(0, minIntervalMs - elapsed);
+
+  if (waitMs <= 1) {
+    executeFlowCompute();
+  } else {
+    state.flowUpdateScheduled = true;
+    state.flowUpdateTimer = window.setTimeout(executeFlowCompute, waitMs);
+  }
+}
+
+function addDirtyTiles(count: number) {
+  state.dirtyTileCount += count;
+  scheduleFlowUpdate(false);
 }
 
 export function ensureEngine(): { worker: Worker | null; sabLayout: SharedBufferLayout | null } {
@@ -155,6 +213,8 @@ export function ensureEngine(): { worker: Worker | null; sabLayout: SharedBuffer
           targets: state.lastTargets,
         });
 
+        store.setTargetPoint(state.lastTargets[0] ?? null);
+
         state.ready = true;
         notify();
         break;
@@ -188,10 +248,12 @@ export function addBuildingEngine(b: Omit<Building, 'id'>) {
   state.buildings = [...state.buildings, newB];
   useGameStore.getState().setBuildings(state.buildings);
 
+  let tileCount = 0;
   for (let ty = newB.y; ty < newB.y + newB.h; ty++) {
     for (let tx = newB.x; tx < newB.x + newB.w; tx++) {
       if (tx >= 0 && tx < MAP_SIZE && ty >= 0 && ty < MAP_SIZE) {
         send({ type: 'SET_OBSTACLE', x: tx, y: ty, isObstacle: true });
+        tileCount++;
       }
     }
   }
@@ -201,7 +263,7 @@ export function addBuildingEngine(b: Omit<Building, 'id'>) {
     cy: newB.y + Math.floor(newB.h / 2),
     radius: Math.max(newB.w, newB.h) + 16,
   });
-  send({ type: 'COMPUTE_FLOW_FIELD', targets: state.lastTargets });
+  addDirtyTiles(tileCount);
   return newB;
 }
 
@@ -211,10 +273,12 @@ export function removeBuildingEngine(id: number) {
   state.buildings = state.buildings.filter((x) => x.id !== id);
   useGameStore.getState().setBuildings(state.buildings);
 
+  let tileCount = 0;
   for (let ty = b.y; ty < b.y + b.h; ty++) {
     for (let tx = b.x; tx < b.x + b.w; tx++) {
       if (tx >= 0 && tx < MAP_SIZE && ty >= 0 && ty < MAP_SIZE) {
         send({ type: 'SET_OBSTACLE', x: tx, y: ty, isObstacle: false });
+        tileCount++;
       }
     }
   }
@@ -224,7 +288,7 @@ export function removeBuildingEngine(id: number) {
     cy: b.y + Math.floor(b.h / 2),
     radius: Math.max(b.w, b.h) + 16,
   });
-  send({ type: 'COMPUTE_FLOW_FIELD', targets: state.lastTargets });
+  addDirtyTiles(tileCount);
 }
 
 export function getCurrentTargets() {
@@ -233,7 +297,8 @@ export function getCurrentTargets() {
 
 export function setFlowTargets(targets: Array<{ x: number; y: number }>) {
   state.lastTargets = targets;
-  send({ type: 'COMPUTE_FLOW_FIELD', targets });
+  useGameStore.getState().setTargetPoint(targets[0]);
+  scheduleFlowUpdate(true);
 }
 
 export function resizeUnits(count: number) {

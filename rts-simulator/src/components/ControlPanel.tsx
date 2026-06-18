@@ -1,6 +1,7 @@
 import { Activity, Brain, Layers } from 'lucide-react';
 import { useGameStore } from '../store';
 import { cn } from '../lib/utils';
+import { setSimParamsEngine } from '../engine/engine';
 
 function SectionHeader({
   icon: Icon,
@@ -67,6 +68,17 @@ export default function ControlPanel() {
   const targetPoint = useGameStore((s) => s.targetPoint);
   const selectedUnits = useGameStore((s) => s.selectedUnits);
   const flowStats = useGameStore((s) => s.flowStats);
+  const simParams = useGameStore((s) => s.simParams);
+
+  const handleHzChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const v = parseInt(e.target.value, 10);
+    setSimParamsEngine({ flowUpdateHz: v });
+  };
+
+  const handleThresholdChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const v = parseInt(e.target.value, 10);
+    setSimParamsEngine({ incrementalThreshold: v });
+  };
 
   return (
     <div
@@ -103,26 +115,28 @@ export default function ControlPanel() {
           <div className="space-y-1 pt-2">
             <div className="flex justify-between items-center">
               <span className="text-xs text-gray-400">流场更新频率</span>
-              <span className="text-xs font-mono text-amber-300">60 Hz</span>
+              <span className="text-xs font-mono text-amber-300">{simParams.flowUpdateHz} Hz</span>
             </div>
             <input
               type="range"
               min="1"
               max="120"
-              defaultValue="60"
+              value={simParams.flowUpdateHz}
+              onChange={handleHzChange}
               className="w-full h-1.5 bg-white/10 rounded-lg appearance-none cursor-pointer accent-amber-500"
             />
           </div>
           <div className="space-y-1">
             <div className="flex justify-between items-center">
               <span className="text-xs text-gray-400">增量更新阈值</span>
-              <span className="text-xs font-mono text-amber-300">32</span>
+              <span className="text-xs font-mono text-amber-300">{simParams.incrementalThreshold}</span>
             </div>
             <input
               type="range"
               min="1"
               max="256"
-              defaultValue="32"
+              value={simParams.incrementalThreshold}
+              onChange={handleThresholdChange}
               className="w-full h-1.5 bg-white/10 rounded-lg appearance-none cursor-pointer accent-amber-500"
             />
           </div>

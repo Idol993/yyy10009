@@ -586,6 +586,10 @@ self.onmessage = (e: MessageEvent) => {
         break;
       }
 
+      const targets = msg.targets || [];
+      const tx0 = targets.length > 0 ? targets[0].x : 0;
+      const ty0 = targets.length > 0 ? targets[0].y : 0;
+
       const radius = INCREMENTAL_RADIUS;
       let minX = MAP_SIZE;
       let minY = MAP_SIZE;
@@ -609,14 +613,50 @@ self.onmessage = (e: MessageEvent) => {
       bboxCosts.fill(COST_INFINITY);
       bboxDirs.fill(-1);
 
-      const targets: Array<{ x: number; y: number }> = [];
       runDijkstraBbox(minX, minY, maxX, maxY, targets, bboxCosts, bboxDirs, costs, dirs, true);
+
+      let reachableCount = 0;
+      let unreachableCount = 0;
+      let obstacleCount = 0;
+      const stride = maxX - minX + 1;
+      for (let y = minY; y <= maxY; y++) {
+        for (let x = minX; x <= maxX; x++) {
+          const gi = idx(x, y);
+          if (obs[gi] !== 0) {
+            obstacleCount++;
+          } else {
+            const bi = (y - minY) * stride + (x - minX);
+            if (bboxCosts[bi] < COST_INFINITY && bboxDirs[bi] >= 0) {
+              reachableCount++;
+            } else {
+              unreachableCount++;
+            }
+          }
+        }
+      }
 
       const tiles = (maxX - minX + 1) * (maxY - minY + 1);
       const t1 = performance.now();
       self.postMessage({
         type: 'INCREMENTAL_DONE',
-        data: { timeMs: t1 - t0, tiles, dirty: dirtyList.length },
+        data: {
+          timeMs: t1 - t0,
+          tiles,
+          dirty: dirtyList.length,
+          stats: {
+            targetX: tx0,
+            targetY: ty0,
+            bboxMinX: minX,
+            bboxMinY: minY,
+            bboxMaxX: maxX,
+            bboxMaxY: maxY,
+            reachableCount,
+            unreachableCount,
+            obstacleCount,
+            computeTimeMs: t1 - t0,
+            lastUpdated: Date.now(),
+          },
+        },
         timestamp: Date.now(),
       });
       break;
