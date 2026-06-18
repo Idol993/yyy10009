@@ -6,6 +6,12 @@ import ToolBar from '../components/ToolBar';
 import ControlPanel from '../components/ControlPanel';
 import SelectionHUD from '../components/SelectionHUD';
 import { useGameStore } from '../store';
+import {
+  addBuildingEngine,
+  removeBuildingEngine,
+  setFlowTargets,
+  sendToWorker,
+} from '../engine/engine';
 
 const MAP_SIZE = 4096;
 const TILE_PX = 8;
@@ -25,23 +31,15 @@ type DragState =
   | { type: 'move' };
 
 export default function Simulator() {
-  const { worker, sabLayout } = usePathfindingWorker();
-  const { canvasRef } = useGameLoop(worker, sabLayout);
+  const { ready } = usePathfindingWorker();
+  const { canvasRef } = useGameLoop();
 
   const dragRef = useRef<DragState>({ type: 'none' });
-  const workerRef = useRef<Worker | null>(worker);
-  workerRef.current = worker;
 
   const setCamera = useGameStore((s) => s.setCamera);
   const selectUnitsInRect = useGameStore((s) => s.selectUnitsInRect);
-  const addBuilding = useGameStore((s) => s.addBuilding);
-  const removeBuilding = useGameStore((s) => s.removeBuilding);
   const findBuildingAt = useGameStore((s) => s.findBuildingAt);
   const setTargetPoint = useGameStore((s) => s.setTargetPoint);
-
-  const send = useCallback((msg: unknown) => {
-    if (workerRef.current) workerRef.current.postMessage(msg);
-  }, []);
 
   const screenToTile = useCallback(
     (screenX: number, screenY: number) => {
@@ -70,6 +68,7 @@ export default function Simulator() {
     };
 
     const onMouseDown = (e: MouseEvent) => {
+      if (!ready) return;
       const { x: sx, y: sy } = getMousePos(e);
       const mode = useGameStore.getState().toolMode;
       const cam = useGameStore.getState().camera;
@@ -101,18 +100,7 @@ export default function Simulator() {
           case 'build': {
             const tx = Math.floor(tile.x);
             const ty = Math.floor(tile.y);
-            const w = 4;
-            const h = 4;
-            addBuilding({ x: tx, y: ty, w, h, hp: 500, type: 'wall' });
-            for (let dy = 0; dy < h; dy++) {
-              for (let dx = 0; dx < w; dx++) {
-                const btx = Math.max(0, Math.min(MAP_SIZE - 1, tx + dx));
-                const bty = Math.max(0, Math.min(MAP_SIZE - 1, ty + dy));
-                send({ type: 'SET_OBSTACLE', x: btx, y: bty, isObstacle: true });
-              }
-            }
-            send({ type: 'INVALIDATE_JPS', cx: tx + w / 2, cy: ty + h / 2, radius: Math.max(w, h) + 8 });
-            send({ type: 'INCREMENTAL_UPDATE' });
+            addBuildingEngine({ x: tx, y: ty, w: 4, h: 4, hp: 500, type: 'wall' });
             dragRef.current = { type: 'build' };
             break;
           }
@@ -120,25 +108,7 @@ export default function Simulator() {
             const tx = Math.floor(tile.x);
             const ty = Math.floor(tile.y);
             const b = findBuildingAt(tx, ty);
-            if (b) {
-              for (let dy = 0; dy < b.h; dy++) {
-                for (let dx = 0; dx < b.w; dx++) {
-                  const btx = b.x + dx;
-                  const bty = b.y + dy;
-                  if (btx >= 0 && btx < MAP_SIZE && bty >= 0 && bty < MAP_SIZE) {
-                    send({ type: 'SET_OBSTACLE', x: btx, y: bty, isObstacle: false });
-                  }
-                }
-              }
-              send({
-                type: 'INVALIDATE_JPS',
-                cx: b.x + b.w / 2,
-                cy: b.y + b.h / 2,
-                radius: Math.max(b.w, b.h) + 8,
-              });
-              send({ type: 'INCREMENTAL_UPDATE' });
-              removeBuilding(b.id);
-            }
+            if (b) removeBuildingEngine(b.id);
             dragRef.current = { type: 'destroy' };
             break;
           }
@@ -146,7 +116,7 @@ export default function Simulator() {
             const tx = Math.max(0, Math.min(MAP_SIZE - 1, Math.floor(tile.x)));
             const ty = Math.max(0, Math.min(MAP_SIZE - 1, Math.floor(tile.y)));
             setTargetPoint({ x: tx, y: ty });
-            send({ type: 'COMPUTE_FLOW_FIELD', targets: [{ x: tx, y: ty }] });
+            setFlowTargets([{ x: tx, y: ty }]);
             dragRef.current = { type: 'move' };
             break;
           }
@@ -211,7 +181,7 @@ export default function Simulator() {
       canvas.removeEventListener('wheel', onWheel);
       canvas.removeEventListener('contextmenu', onContextMenu);
     };
-  }, [canvasRef, screenToTile, setCamera, selectUnitsInRect, addBuilding, removeBuilding, findBuildingAt, setTargetPoint, send]);
+  }, [canvasRef, screenToTile, setCamera, selectUnitsInRect, findBuildingAt, setTargetPoint, ready]);
 
   return (
     <div className="fixed inset-0 w-screen h-screen overflow-hidden bg-[#1a2e1a]">
@@ -221,9 +191,22 @@ export default function Simulator() {
         style={{ touchAction: 'none' }}
       />
 
-      <div
-        className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-6 py-2 rounded-full flex gap-4 items-center bg-black/50 backdrop-blur-md border border-white/10"
-      >
+      {!ready && (
+        <div className="absolute inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur">
+          <div className="flex flex-col items-center gap-4">
+            <div className="w-14 h-14 border-4 border-amber-500 border-t-transparent rounded-full animate-spin" />
+            <div
+              className="text-amber-400 text-2xl font-semibold tracking-widest"
+              style={{ fontFamily: "'Rajdhani', sans-serif" }}
+            >
+              正在初始化寻路引擎...
+            </div>
+            <div className="text-gray-400 text-sm">分配 224MB SharedArrayBuffer · 预计算 JPS 跳点表</div>
+          </div>
+        </div>
+      )}
+
+      <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-6 py-2 rounded-full flex gap-4 items-center bg-black/50 backdrop-blur-md border border-white/10">
         <span
           className="text-2xl font-bold text-amber-400 tracking-widest"
           style={{ fontFamily: "'Rajdhani', sans-serif" }}
@@ -231,6 +214,12 @@ export default function Simulator() {
           RTS 寻路模拟器
         </span>
         <div className="w-px h-5 bg-white/20" />
+        <Link
+          to="/"
+          className="px-3 py-1 text-xs rounded-full bg-white/5 border border-white/10 text-gray-300 hover:bg-white/10 transition-colors"
+        >
+          ← 首页
+        </Link>
         <Link
           to="/console"
           className="px-3 py-1 text-xs rounded-full bg-amber-900/40 border border-amber-500/30 text-amber-300 hover:bg-amber-800/50 transition-colors"

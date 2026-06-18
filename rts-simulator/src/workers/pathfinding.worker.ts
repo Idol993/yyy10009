@@ -163,7 +163,7 @@ const parentArr = new Int32Array(TILE_COUNT);
 function octileHeuristic(x1: number, y1: number, x2: number, y2: number): number {
   const dx = Math.abs(x1 - x2);
   const dy = Math.abs(y1 - y2);
-  return (dx + dy) + (Math.SQRT2 - 2) * Math.min(dx, dy);
+  return dx + dy + (Math.SQRT2 - 2) * Math.min(dx, dy);
 }
 
 function inBounds(x: number, y: number): boolean {
@@ -221,24 +221,169 @@ function computeJpsCol(x: number) {
 }
 
 function precomputeJps() {
-  for (let y = 0; y < MAP_SIZE; y++) {
-    computeJpsRow(y);
-  }
-  for (let x = 0; x < MAP_SIZE; x++) {
-    computeJpsCol(x);
-  }
+  for (let y = 0; y < MAP_SIZE; y++) computeJpsRow(y);
+  for (let x = 0; x < MAP_SIZE; x++) computeJpsCol(x);
 }
 
 function invalidateJps(cx: number, cy: number, radius: number) {
   const yStart = Math.max(0, cy - radius);
   const yEnd = Math.min(MAP_SIZE - 1, cy + radius);
-  for (let y = yStart; y <= yEnd; y++) {
-    computeJpsRow(y);
-  }
+  for (let y = yStart; y <= yEnd; y++) computeJpsRow(y);
   const xStart = Math.max(0, cx - radius);
   const xEnd = Math.min(MAP_SIZE - 1, cx + radius);
-  for (let x = xStart; x <= xEnd; x++) {
-    computeJpsCol(x);
+  for (let x = xStart; x <= xEnd; x++) computeJpsCol(x);
+}
+
+const DEFAULT_RADIUS = 1024;
+
+function seedApproximateFlow(targets: Array<{ x: number; y: number }>, minX: number, minY: number, maxX: number, maxY: number, costs: Float32Array, dirs: Int8Array) {
+  if (!obstacles) return;
+  const obs = obstacles;
+  const stride = maxX - minX + 1;
+  const bIdx = (x: number, y: number) => (y - minY) * stride + (x - minX);
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const gi = idx(x, y);
+      if (obs[gi] !== 0) continue;
+      let bestCost = COST_INFINITY;
+      let bestDir = -1;
+      for (let t = 0; t < targets.length; t++) {
+        const tx = targets[t].x;
+        const ty = targets[t].y;
+        const dx = Math.abs(x - tx);
+        const dy = Math.abs(y - ty);
+        const approx = Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy);
+        if (approx < bestCost) {
+          bestCost = approx;
+          let ddx = 0;
+          let ddy = 0;
+          if (tx > x) ddx = 1;
+          else if (tx < x) ddx = -1;
+          if (ty > y) ddy = 1;
+          else if (ty < y) ddy = -1;
+          if (ddx === 1 && ddy === 1) bestDir = 1;
+          else if (ddx === 0 && ddy === 1) bestDir = 2;
+          else if (ddx === -1 && ddy === 1) bestDir = 3;
+          else if (ddx === -1 && ddy === 0) bestDir = 4;
+          else if (ddx === -1 && ddy === -1) bestDir = 5;
+          else if (ddx === 0 && ddy === -1) bestDir = 6;
+          else if (ddx === 1 && ddy === -1) bestDir = 7;
+          else if (ddx === 1 && ddy === 0) bestDir = 0;
+        }
+      }
+      const bi = bIdx(x, y);
+      costs[bi] = bestCost;
+      dirs[bi] = bestDir;
+    }
+  }
+}
+
+function runDijkstraBbox(
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+  targets: Array<{ x: number; y: number }>,
+  bboxCosts: Float32Array,
+  bboxDirs: Int8Array,
+  costs: Float32Array,
+  dirs: Int8Array,
+  seedFromGlobal: boolean
+) {
+  if (!obstacles) return;
+  const obs = obstacles;
+  const stride = maxX - minX + 1;
+  const bIdx = (x: number, y: number) => (y - minY) * stride + (x - minX);
+
+  flowHeapReset();
+
+  for (let t = 0; t < targets.length; t++) {
+    const tx = targets[t].x;
+    const ty = targets[t].y;
+    if (tx < minX || tx > maxX || ty < minY || ty > maxY) continue;
+    const gi = idx(tx, ty);
+    if (obs[gi] !== 0) continue;
+    const bi = bIdx(tx, ty);
+    bboxCosts[bi] = 0;
+    bboxDirs[bi] = -1;
+    flowHeapPush(0, tx, ty);
+  }
+
+  if (seedFromGlobal && costs && dirs) {
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        const bi = bIdx(x, y);
+        const gi = idx(x, y);
+        if (obs[gi] !== 0) continue;
+        for (let d = 0; d < 8; d++) {
+          const nx = x + DX[d];
+          const ny = y + DY[d];
+          if (!inBounds(nx, ny)) continue;
+          if (nx >= minX && nx <= maxX && ny >= minY && ny <= maxY) continue;
+          const ng = idx(nx, ny);
+          if (costs[ng] < COST_INFINITY) {
+            const step = (d % 2 === 1) ? Math.SQRT2 : 1.0;
+            const cand = costs[ng] + step;
+            if (cand < bboxCosts[bi]) {
+              bboxCosts[bi] = cand;
+              bboxDirs[bi] = ((d + 4) % 8) as number;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const bi = bIdx(x, y);
+      if (bboxCosts[bi] < COST_INFINITY) {
+        flowHeapPush(bboxCosts[bi], x, y);
+      }
+    }
+  }
+
+  while (flowHeapData.length > 0) {
+    const node = flowHeapPop()!;
+    const c = node[0];
+    const x = node[1];
+    const y = node[2];
+    const bi = bIdx(x, y);
+    if (c > bboxCosts[bi]) continue;
+    for (let d = 0; d < 8; d++) {
+      const nx = x + DX[d];
+      const ny = y + DY[d];
+      if (!inBounds(nx, ny)) continue;
+      if (nx < minX || nx > maxX || ny < minY || ny > maxY) continue;
+      const ni = idx(nx, ny);
+      if (obs[ni] !== 0) continue;
+      if (d === 1 || d === 3 || d === 5 || d === 7) {
+        const mx = x + DX[d];
+        const my = y;
+        const px = x;
+        const py = y + DY[d];
+        if (obs[idx(mx, my)] !== 0 && obs[idx(px, py)] !== 0) continue;
+      }
+      const stepCost = (d % 2 === 1) ? Math.SQRT2 : 1.0;
+      const nc = c + stepCost;
+      const nbi = bIdx(nx, ny);
+      if (nc < bboxCosts[nbi]) {
+        bboxCosts[nbi] = nc;
+        bboxDirs[nbi] = ((d + 4) % 8) as number;
+        flowHeapPush(nc, nx, ny);
+      }
+    }
+  }
+
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const gi = idx(x, y);
+      const bi = bIdx(x, y);
+      if (bboxCosts[bi] < COST_INFINITY) {
+        costs[gi] = bboxCosts[bi];
+        dirs[gi] = bboxDirs[bi];
+      }
+    }
   }
 }
 
@@ -260,6 +405,8 @@ self.onmessage = (e: MessageEvent) => {
       const { x, y, isObstacle } = msg;
       const i = idx(x, y);
       if (obstacles) obstacles[i] = isObstacle ? 1 : 0;
+      if (flowDirs) flowDirs[i] = -1;
+      if (flowCosts) flowCosts[i] = COST_INFINITY;
       dirtyTiles.add(x + ',' + y);
       self.postMessage({ type: 'OBSTACLE_SET', data: { x, y, isObstacle }, timestamp: Date.now() });
       break;
@@ -287,54 +434,44 @@ self.onmessage = (e: MessageEvent) => {
       const obs = obstacles;
       const costs = flowCosts;
       const dirs = flowDirs;
-      flowHeapReset();
-      for (let i = 0; i < TILE_COUNT; i++) {
-        costs[i] = COST_INFINITY;
-        dirs[i] = -1;
-      }
+
+      let minX = MAP_SIZE;
+      let minY = MAP_SIZE;
+      let maxX = 0;
+      let maxY = 0;
       for (let t = 0; t < targets.length; t++) {
-        const tx = targets[t].x;
-        const ty = targets[t].y;
-        const ti = idx(tx, ty);
-        if (obs[ti] !== 0) continue;
-        costs[ti] = 0;
-        dirs[ti] = -1;
-        flowHeapPush(0, tx, ty);
+        if (targets[t].x < minX) minX = targets[t].x;
+        if (targets[t].y < minY) minY = targets[t].y;
+        if (targets[t].x > maxX) maxX = targets[t].x;
+        if (targets[t].y > maxY) maxY = targets[t].y;
       }
-      while (flowHeapData.length > 0) {
-        const node = flowHeapPop()!;
-        const c = node[0];
-        const x = node[1];
-        const y = node[2];
-        const i = idx(x, y);
-        if (c > costs[i]) continue;
-        for (let d = 0; d < 8; d++) {
-          const nx = x + DX[d];
-          const ny = y + DY[d];
-          if (!inBounds(nx, ny)) continue;
-          const ni = idx(nx, ny);
-          if (obs[ni] !== 0) continue;
-          if (d === 1 || d === 3 || d === 5 || d === 7) {
-            const mx = x + DX[d];
-            const my = y;
-            const px = x;
-            const py = y + DY[d];
-            if (obs[idx(mx, my)] !== 0 && obs[idx(px, py)] !== 0) continue;
-          }
-          const stepCost = (d % 2 === 1) ? Math.SQRT2 : 1.0;
-          const nc = c + stepCost;
-          if (nc < costs[ni]) {
-            costs[ni] = nc;
-            dirs[ni] = ((d + 4) % 8) as number;
-            flowHeapPush(nc, nx, ny);
-          }
-        }
-      }
+      minX = Math.max(0, minX - DEFAULT_RADIUS);
+      minY = Math.max(0, minY - DEFAULT_RADIUS);
+      maxX = Math.min(MAP_SIZE - 1, maxX + DEFAULT_RADIUS);
+      maxY = Math.min(MAP_SIZE - 1, maxY + DEFAULT_RADIUS);
+
+      const bboxW = maxX - minX + 1;
+      const bboxH = maxY - minY + 1;
+      const bboxSize = bboxW * bboxH;
+      const bboxCosts = new Float32Array(bboxSize);
+      const bboxDirs = new Int8Array(bboxSize);
+      bboxCosts.fill(COST_INFINITY);
+      bboxDirs.fill(-1);
+
+      seedApproximateFlow(targets, minX, minY, maxX, maxY, bboxCosts, bboxDirs);
+
+      const isFirstRun = costs[idx(2048, 2048)] === 0 || costs[0] === COST_INFINITY;
+      runDijkstraBbox(minX, minY, maxX, maxY, targets, bboxCosts, bboxDirs, costs, dirs, !isFirstRun);
+
       const t1 = performance.now();
       performanceMetrics.flowTime = t1 - t0;
       const dirtySize = dirtyTiles.size;
       dirtyTiles.clear();
-      self.postMessage({ type: 'FLOW_FIELD_READY', data: { targets: targets.length, timeMs: t1 - t0, dirty: dirtySize }, timestamp: Date.now() });
+      self.postMessage({
+        type: 'FLOW_FIELD_READY',
+        data: { targets: targets.length, timeMs: t1 - t0, dirty: dirtySize, tiles: bboxSize, bbox: { minX, minY, maxX, maxY } },
+        timestamp: Date.now(),
+      });
       break;
     }
     case 'INCREMENTAL_UPDATE': {
@@ -343,6 +480,7 @@ self.onmessage = (e: MessageEvent) => {
       const obs = obstacles;
       const costs = flowCosts;
       const dirs = flowDirs;
+
       const dirtyList: Array<{ x: number; y: number }> = [];
       dirtyTiles.forEach((key) => {
         const parts = key.split(',');
@@ -353,7 +491,8 @@ self.onmessage = (e: MessageEvent) => {
         self.postMessage({ type: 'INCREMENTAL_DONE', data: { timeMs: 0, tiles: 0 }, timestamp: Date.now() });
         break;
       }
-      const radius = 64;
+
+      const radius = 96;
       let minX = MAP_SIZE;
       let minY = MAP_SIZE;
       let maxX = 0;
@@ -369,93 +508,23 @@ self.onmessage = (e: MessageEvent) => {
       minY = Math.max(0, minY - radius);
       maxX = Math.min(MAP_SIZE - 1, maxX + radius);
       maxY = Math.min(MAP_SIZE - 1, maxY + radius);
-      flowHeapReset();
-      const bboxCosts = new Float32Array((maxX - minX + 1) * (maxY - minY + 1));
-      const bboxDirs = new Int8Array((maxX - minX + 1) * (maxY - minY + 1));
-      const stride = maxX - minX + 1;
-      const bboxIdx = (x: number, y: number) => (y - minY) * stride + (x - minX);
-      for (let y = minY; y <= maxY; y++) {
-        for (let x = minX; x <= maxX; x++) {
-          const bi = bboxIdx(x, y);
-          bboxCosts[bi] = COST_INFINITY;
-          bboxDirs[bi] = -1;
-        }
-      }
-      for (let y = minY; y <= maxY; y++) {
-        for (let x = minX; x <= maxX; x++) {
-          const i = idx(x, y);
-          if (obs[i] !== 0) continue;
-          for (let d = 0; d < 8; d++) {
-            const nx = x + DX[d];
-            const ny = y + DY[d];
-            if (!inBounds(nx, ny)) continue;
-            const ni = idx(nx, ny);
-            if (nx < minX || nx > maxX || ny < minY || ny > maxY) {
-              if (costs[ni] < COST_INFINITY) {
-                const stepCost = (d % 2 === 1) ? Math.SQRT2 : 1.0;
-                const candidate = costs[ni] + stepCost;
-                const bi = bboxIdx(x, y);
-                if (candidate < bboxCosts[bi]) {
-                  bboxCosts[bi] = candidate;
-                  bboxDirs[bi] = ((d + 4) % 8) as number;
-                }
-              }
-            }
-          }
-        }
-      }
-      for (let y = minY; y <= maxY; y++) {
-        for (let x = minX; x <= maxX; x++) {
-          const bi = bboxIdx(x, y);
-          if (bboxCosts[bi] < COST_INFINITY) {
-            flowHeapPush(bboxCosts[bi], x, y);
-          }
-        }
-      }
-      while (flowHeapData.length > 0) {
-        const node = flowHeapPop()!;
-        const c = node[0];
-        const x = node[1];
-        const y = node[2];
-        const bi = bboxIdx(x, y);
-        if (c > bboxCosts[bi]) continue;
-        for (let d = 0; d < 8; d++) {
-          const nx = x + DX[d];
-          const ny = y + DY[d];
-          if (!inBounds(nx, ny)) continue;
-          if (nx < minX || nx > maxX || ny < minY || ny > maxY) continue;
-          const ni = idx(nx, ny);
-          if (obs[ni] !== 0) continue;
-          if (d === 1 || d === 3 || d === 5 || d === 7) {
-            const mx = x + DX[d];
-            const my = y;
-            const px = x;
-            const py = y + DY[d];
-            if (obs[idx(mx, my)] !== 0 && obs[idx(px, py)] !== 0) continue;
-          }
-          const stepCost = (d % 2 === 1) ? Math.SQRT2 : 1.0;
-          const nc = c + stepCost;
-          const nbi = bboxIdx(nx, ny);
-          if (nc < bboxCosts[nbi]) {
-            bboxCosts[nbi] = nc;
-            bboxDirs[nbi] = ((d + 4) % 8) as number;
-            flowHeapPush(nc, nx, ny);
-          }
-        }
-      }
-      for (let y = minY; y <= maxY; y++) {
-        for (let x = minX; x <= maxX; x++) {
-          const i = idx(x, y);
-          const bi = bboxIdx(x, y);
-          if (bboxCosts[bi] < COST_INFINITY) {
-            costs[i] = bboxCosts[bi];
-            dirs[i] = bboxDirs[bi];
-          }
-        }
-      }
+
+      const bboxSize = (maxX - minX + 1) * (maxY - minY + 1);
+      const bboxCosts = new Float32Array(bboxSize);
+      const bboxDirs = new Int8Array(bboxSize);
+      bboxCosts.fill(COST_INFINITY);
+      bboxDirs.fill(-1);
+
+      const targets: Array<{ x: number; y: number }> = [];
+      runDijkstraBbox(minX, minY, maxX, maxY, targets, bboxCosts, bboxDirs, costs, dirs, true);
+
       const tiles = (maxX - minX + 1) * (maxY - minY + 1);
       const t1 = performance.now();
-      self.postMessage({ type: 'INCREMENTAL_DONE', data: { timeMs: t1 - t0, tiles }, timestamp: Date.now() });
+      self.postMessage({
+        type: 'INCREMENTAL_DONE',
+        data: { timeMs: t1 - t0, tiles, dirty: dirtyList.length },
+        timestamp: Date.now(),
+      });
       break;
     }
     case 'FIND_PATH': {
@@ -491,24 +560,18 @@ self.onmessage = (e: MessageEvent) => {
           if (isCardinal) {
             const dx = DX[d];
             const dy = DY[d];
-            let jumpDist: number;
-            if (dx !== 0) {
-              jumpDist = jpH[ci] - 1;
-            } else {
-              jumpDist = jpV[ci] - 1;
-            }
+            const jumpDist = dx !== 0 ? jpH[ci] - 1 : jpV[ci] - 1;
             if (jumpDist <= 0) continue;
             let tx = cx;
             let ty = cy;
             let walked = 0;
-            const totalStep = 1.0;
             while (walked < jumpDist) {
               tx += dx;
               ty += dy;
               walked++;
               const ni = idx(tx, ty);
               if (obs[ni] !== 0) break;
-              const ng = cg + totalStep * walked;
+              const ng = cg + walked;
               if (ng < gArr[ni]) {
                 gArr[ni] = ng;
                 parentArr[ni] = ((cx - tx) << 16) | (cy - ty);
@@ -550,8 +613,8 @@ self.onmessage = (e: MessageEvent) => {
         while (ci !== fromIdx) {
           const p = parentArr[ci];
           if (p === -1) break;
-          const dx = (p >> 16) & 0xFFFF;
-          const dy = p & 0xFFFF;
+          const dx = (p >> 16) & 0xffff;
+          const dy = p & 0xffff;
           cx += dx;
           cy += dy;
           ci = idx(cx, cy);
@@ -574,9 +637,7 @@ self.onmessage = (e: MessageEvent) => {
             waypoints.push(curr);
           }
         }
-        if (path.length > 1) {
-          waypoints.push(path[path.length - 1]);
-        }
+        if (path.length > 1) waypoints.push(path[path.length - 1]);
       }
       const t1 = performance.now();
       performanceMetrics.pathTime = t1 - t0;

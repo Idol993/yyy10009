@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useGameStore } from '../store';
 import { cn } from '../lib/utils';
+import { resizeUnits } from '../engine/engine';
 import {
   Activity,
   Brain,
@@ -147,6 +148,7 @@ export default function Console() {
   const jpsEnabled = useGameStore((s) => s.jpsEnabled);
   const toggleShowFlowField = useGameStore((s) => s.toggleShowFlowField);
   const toggleJpsEnabled = useGameStore((s) => s.toggleJpsEnabled);
+  const units = useGameStore((s) => s.units);
 
   const [history, setHistory] = useState<Record<Series['key'], number[]>>({
     fps: [],
@@ -154,11 +156,16 @@ export default function Console() {
     path: [],
     jps: [],
   });
-  const [unitCount, setUnitCount] = useState(400);
+  const [unitCount, setUnitCount] = useState(Math.min(10000, units.length || 10000));
   const [flowUpdateHz, setFlowUpdateHz] = useState(60);
   const [incrementalThreshold, setIncrementalThreshold] = useState(32);
   const [separationStrength, setSeparationStrength] = useState(50);
   const [unitSpeed, setUnitSpeed] = useState(100);
+
+  const handleUnitCountChange = (v: number) => {
+    setUnitCount(v);
+    resizeUnits(v);
+  };
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -213,7 +220,7 @@ export default function Console() {
       <div className="max-w-[1400px] mx-auto px-6 py-6">
         <div className="flex items-center justify-between mb-6">
           <Link
-            to="/"
+            to="/simulator"
             className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 transition-colors text-sm"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -235,9 +242,9 @@ export default function Console() {
                 <Slider
                   label="单位数量"
                   value={unitCount}
-                  onChange={setUnitCount}
+                  onChange={handleUnitCountChange}
                   min={50}
-                  max={2000}
+                  max={10000}
                 />
                 <Slider
                   label="流场更新频率"
