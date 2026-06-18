@@ -45,13 +45,22 @@ export function createUnits(count: number): Unit[] {
   return units;
 }
 
-export function updateUnits(units: Unit[], dt: number, flowDirs: Int8Array, obstacles: Uint8Array): void {
+export function updateUnits(
+  units: Unit[],
+  dt: number,
+  flowDirs: Int8Array,
+  obstacles: Uint8Array,
+  params?: { separationStrength?: number; speedMultiplier?: number }
+): void {
   const cellSize = 2.0;
   const cols = Math.ceil(MAP_SIZE / cellSize);
   const rows = Math.ceil(MAP_SIZE / cellSize);
   const grid: number[][] = [];
   const totalCells = cols * rows;
   for (let c = 0; c < totalCells; c++) grid[c] = [];
+
+  const separationMul = (params?.separationStrength ?? 50) / 50;
+  const speedMul = (params?.speedMultiplier ?? 100) / 100;
 
   for (let i = 0; i < units.length; i++) {
     const u = units[i];
@@ -67,8 +76,8 @@ export function updateUnits(units: Unit[], dt: number, flowDirs: Int8Array, obst
     if (tx >= 0 && tx < MAP_SIZE && ty >= 0 && ty < MAP_SIZE) {
       const dir = flowDirs[idx(tx, ty)];
       if (dir >= 0 && dir <= 7) {
-        const desiredVx = DX[dir] * u.speed;
-        const desiredVy = DY[dir] * u.speed;
+        const desiredVx = DX[dir] * u.speed * speedMul;
+        const desiredVy = DY[dir] * u.speed * speedMul;
         const k = Math.min(1, dt * 8);
         u.vx += (desiredVx - u.vx) * k;
         u.vy += (desiredVy - u.vy) * k;
@@ -126,7 +135,7 @@ export function updateUnits(units: Unit[], dt: number, flowDirs: Int8Array, obst
           const minDistSq = minDist * minDist;
           if (distSq < minDistSq && distSq > 1e-8) {
             const dist = Math.sqrt(distSq);
-            const overlap = (minDist - dist) / dist * 0.5;
+            const overlap = (minDist - dist) / dist * 0.5 * separationMul;
             u.x += dx * overlap;
             u.y += dy * overlap;
             o.x -= dx * overlap;

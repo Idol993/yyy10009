@@ -81,20 +81,38 @@ export class MapRenderer {
         }
       }
       if (maxCost === 0) maxCost = 1;
+
       ctx.lineWidth = 1;
       for (let ty = tileY0; ty <= tileY1; ty += 8) {
         for (let tx = tileX0; tx <= tileX1; tx += 8) {
+          const isObs = obstacles ? obstacles[idx(tx, ty)] : 0;
+          const cx = tx * tileSize + offsetX + tileSize * 4;
+          const cy = ty * tileSize + offsetY + tileSize * 4;
+          const rectSize = tileSize * 8;
+
+          if (isObs) {
+            continue;
+          }
+
           const dir = flowDirs[idx(tx, ty)];
-          if (dir < 0 || dir > 7) continue;
-          const cx = tx * tileSize + offsetX + tileSize / 2;
-          const cy = ty * tileSize + offsetY + tileSize / 2;
           const cost = flowCosts[idx(tx, ty)];
+          const unreachable = dir < 0 || dir > 7 || cost >= 1e30;
+
+          if (unreachable) {
+            ctx.fillStyle = 'rgba(120, 40, 40, 0.35)';
+            ctx.fillRect(cx - rectSize / 2, cy - rectSize / 2, rectSize, rectSize);
+            continue;
+          }
+
           const t = Math.min(1, cost / maxCost);
           const r = Math.floor(0 + t * 255);
           const g = Math.floor(255 - t * 255);
           const b = 255;
+          ctx.fillStyle = `rgba(${r},${g},${b},0.15)`;
+          ctx.fillRect(cx - rectSize / 2, cy - rectSize / 2, rectSize, rectSize);
+
           ctx.strokeStyle = `rgb(${r},${g},${b})`;
-          const len = 4;
+          const len = Math.min(rectSize * 0.4, 6);
           const ex = cx + DX[dir] * len;
           const ey = cy + DY[dir] * len;
           ctx.beginPath();
@@ -103,6 +121,30 @@ export class MapRenderer {
           ctx.stroke();
         }
       }
+    }
+
+    if (state.targetPoint) {
+      const tp = state.targetPoint;
+      const sxc = tp.x * tileSize + offsetX + tileSize / 2;
+      const syc = tp.y * tileSize + offsetY + tileSize / 2;
+      const radius = Math.max(10, tileSize * 3);
+      const gradient = ctx.createRadialGradient(sxc, syc, 0, sxc, syc, radius * 2);
+      gradient.addColorStop(0, 'rgba(251, 191, 36, 0.9)');
+      gradient.addColorStop(0.4, 'rgba(251, 191, 36, 0.4)');
+      gradient.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.arc(sxc, syc, radius * 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(sxc, syc, radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(sxc, syc, Math.max(3, tileSize * 0.8), 0, Math.PI * 2);
+      ctx.fill();
     }
 
     ctx.fillStyle = '#4a2c17';

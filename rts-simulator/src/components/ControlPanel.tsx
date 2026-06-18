@@ -66,6 +66,7 @@ export default function ControlPanel() {
   const toggleJpsEnabled = useGameStore((s) => s.toggleJpsEnabled);
   const targetPoint = useGameStore((s) => s.targetPoint);
   const selectedUnits = useGameStore((s) => s.selectedUnits);
+  const flowStats = useGameStore((s) => s.flowStats);
 
   return (
     <div
@@ -141,6 +142,44 @@ export default function ControlPanel() {
           ) : (
             <div className="text-gray-500 italic bg-white/5 rounded-lg px-3 py-2 text-center">
               未设置目标点
+            </div>
+          )}
+          {flowStats ? (
+            <>
+              <div className="flex justify-between bg-white/5 rounded-lg px-3 py-2">
+                <span className="text-gray-400">计算范围</span>
+                <span className="font-mono text-amber-300 text-xs">
+                  [{flowStats.bboxMinX},{flowStats.bboxMinY}] → [{flowStats.bboxMaxX},{flowStats.bboxMaxY}]
+                </span>
+              </div>
+              <div className="flex justify-between bg-green-950/40 rounded-lg px-3 py-2">
+                <span className="text-green-300">可达瓦片</span>
+                <span className="font-mono text-green-300">
+                  {flowStats.reachableCount.toLocaleString()}
+                </span>
+              </div>
+              <div className="flex justify-between bg-red-950/40 rounded-lg px-3 py-2">
+                <span className="text-red-300">不可达瓦片</span>
+                <span className="font-mono text-red-300">
+                  {flowStats.unreachableCount.toLocaleString()}
+                </span>
+              </div>
+              <div className="flex justify-between bg-amber-950/40 rounded-lg px-3 py-2">
+                <span className="text-amber-300">障碍瓦片</span>
+                <span className="font-mono text-amber-300">
+                  {flowStats.obstacleCount.toLocaleString()}
+                </span>
+              </div>
+              <div className="flex justify-between bg-white/5 rounded-lg px-3 py-2">
+                <span className="text-gray-400">最近计算</span>
+                <span className="font-mono text-cyan-300">
+                  {flowStats.computeTimeMs.toFixed(2)} ms
+                </span>
+              </div>
+            </>
+          ) : (
+            <div className="text-gray-500 italic bg-white/5 rounded-lg px-3 py-2 text-center">
+              暂无流场统计
             </div>
           )}
           <div className="flex justify-between bg-white/5 rounded-lg px-3 py-2">

@@ -44,6 +44,37 @@ export type PerfMetrics = {
   units: number;
 };
 
+export type FlowStats = {
+  targetX: number;
+  targetY: number;
+  bboxMinX: number;
+  bboxMinY: number;
+  bboxMaxX: number;
+  bboxMaxY: number;
+  reachableCount: number;
+  unreachableCount: number;
+  obstacleCount: number;
+  computeTimeMs: number;
+  lastUpdated: number;
+};
+
+export type SimParams = {
+  flowUpdateHz: number;
+  incrementalThreshold: number;
+  separationStrength: number;
+  speedMultiplier: number;
+};
+
+export type StressTestReport = {
+  running: boolean;
+  unitCount: number;
+  peakFps: number;
+  avgFps: number;
+  peakFlowMs: number;
+  avgFlowMs: number;
+  samples: number;
+};
+
 export type GameState = {
   camera: Camera;
   toolMode: ToolMode;
@@ -54,4 +85,7 @@ export type GameState = {
   targetPoint: Point | null;
   showFlowField: boolean;
   jpsEnabled: boolean;
+  flowStats: FlowStats | null;
+  simParams: SimParams;
+  stressReport: StressTestReport;
 };

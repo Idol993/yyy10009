@@ -1,8 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useGameStore } from '../store';
 import { cn } from '../lib/utils';
-import { resizeUnits, ensureEngine } from '../engine/engine';
+import {
+  resizeUnits,
+  ensureEngine,
+  setSimParamsEngine,
+  setFlowTargets,
+} from '../engine/engine';
 import {
   Activity,
   Brain,
@@ -12,9 +17,14 @@ import {
   ArrowLeft,
   TrendingUp,
   Zap,
+  Play,
+  Pause,
+  RotateCcw,
+  Users,
 } from 'lucide-react';
 
 const MAX_POINTS = 60;
+const MAP_SIZE = 4096;
 
 type Series = {
   key: 'fps' | 'flow' | 'path' | 'jps';
@@ -117,6 +127,33 @@ function Toggle({
   );
 }
 
+function PresetButton({
+  label,
+  icon: Icon,
+  active,
+  onClick,
+}: {
+  label: string;
+  icon: typeof Users;
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={cn(
+        'flex items-center justify-center gap-2 px-3 py-2 rounded-lg border text-sm font-semibold transition-all',
+        active
+          ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+          : 'bg-white/5 border-white/10 text-gray-300 hover:bg-white/10 hover:border-white/20'
+      )}
+    >
+      <Icon className="w-4 h-4" />
+      <span>{label}</span>
+    </button>
+  );
+}
+
 function Card({
   title,
   icon: Icon,
@@ -149,6 +186,9 @@ export default function Console() {
   const toggleShowFlowField = useGameStore((s) => s.toggleShowFlowField);
   const toggleJpsEnabled = useGameStore((s) => s.toggleJpsEnabled);
   const units = useGameStore((s) => s.units);
+  const simParams = useGameStore((s) => s.simParams);
+  const stressReport = useGameStore((s) => s.stressReport);
+  const setStressReport = useGameStoreStore();
 
   const [history, setHistory] = useState<Record<Series['key'], number[]>>({
     fps: [],
@@ -156,11 +196,27 @@ export default function Console() {
     path: [],
     jps: [],
   });
-  const [unitCount, setUnitCount] = useState(units.length > 0 ? units.length : 10000);
-  const [flowUpdateHz, setFlowUpdateHz] = useState(60);
-  const [incrementalThreshold, setIncrementalThreshold] = useState(32);
-  const [separationStrength, setSeparationStrength] = useState(50);
-  const [unitSpeed, setUnitSpeed] = useState(100);
+  const [unitCount, setUnitCount] = useState(
+    units.length > 0 ? units.length : 10000
+  );
+  const [flowUpdateHz, setFlowUpdateHz] = useState(simParams.flowUpdateHz);
+  const [incrementalThreshold, setIncrementalThreshold] = useState(
+    simParams.incrementalThreshold
+  );
+  const [separationStrength, setSeparationStrength] = useState(
+    simParams.separationStrength
+  );
+  const [unitSpeed, setUnitSpeed] = useState(simParams.speedMultiplier);
+
+  const stressTimerRef = useRef<number | null>(null);
+  const stressSampleRef = useRef<number | null>(null);
+  const stressStateRef = useRef({
+    fpsSum: 0,
+    flowSum: 0,
+    peakFps: 0,
+    peakFlow: 0,
+    samples: 0,
+  });
 
   useEffect(() => {
     ensureEngine();
@@ -172,10 +228,12 @@ export default function Console() {
     }
   }, [units.length, unitCount]);
 
-  const handleUnitCountChange = (v: number) => {
-    setUnitCount(v);
-    resizeUnits(v);
-  };
+  useEffect(() => {
+    setFlowUpdateHz(simParams.flowUpdateHz);
+    setIncrementalThreshold(simParams.incrementalThreshold);
+    setSeparationStrength(simParams.separationStrength);
+    setUnitSpeed(simParams.speedMultiplier);
+  }, [simParams]);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -191,6 +249,104 @@ export default function Console() {
     }, 500);
     return () => clearInterval(id);
   }, [perf]);
+
+  const handleUnitCountChange = (v: number) => {
+    setUnitCount(v);
+    resizeUnits(v);
+  };
+
+  const handleParamChange = (key: keyof typeof simParams, v: number) => {
+    if (key === 'flowUpdateHz') setFlowUpdateHz(v);
+    if (key === 'incrementalThreshold') setIncrementalThreshold(v);
+    if (key === 'separationStrength') setSeparationStrength(v);
+    if (key === 'speedMultiplier') setUnitSpeed(v);
+    setSimParamsEngine({ [key]: v });
+  };
+
+  const startStressTest = (count: number) => {
+    stopStressTest();
+    resizeUnits(count);
+    stressStateRef.current = {
+      fpsSum: 0,
+      flowSum: 0,
+      peakFps: 0,
+      peakFlow: 0,
+      samples: 0,
+    };
+    setStressReport({
+      running: true,
+      unitCount: count,
+      peakFps: 0,
+      avgFps: 0,
+      peakFlowMs: 0,
+      avgFlowMs: 0,
+      samples: 0,
+    });
+
+    const sendRandomTarget = () => {
+      const margin = 100;
+      const tx = margin + Math.floor(Math.random() * (MAP_SIZE - margin * 2));
+      const ty = margin + Math.floor(Math.random() * (MAP_SIZE - margin * 2));
+      setFlowTargets([{ x: tx, y: ty }]);
+    };
+    sendRandomTarget();
+
+    stressTimerRef.current = window.setInterval(sendRandomTarget, 4000);
+    stressSampleRef.current = window.setInterval(() => {
+      const st = stressStateRef.current;
+      const fps = useGameStore.getState().perf.fps;
+      const flow = useGameStore.getState().perf.flowTime;
+      st.fpsSum += fps;
+      st.flowSum += flow;
+      if (fps > st.peakFps) st.peakFps = fps;
+      if (flow > st.peakFlow) st.peakFlow = flow;
+      st.samples++;
+      setStressReport({
+        running: true,
+        unitCount: count,
+        peakFps: st.peakFps,
+        avgFps: st.samples > 0 ? st.fpsSum / st.samples : 0,
+        peakFlowMs: st.peakFlow,
+        avgFlowMs: st.samples > 0 ? st.flowSum / st.samples : 0,
+        samples: st.samples,
+      });
+    }, 500);
+  };
+
+  const stopStressTest = () => {
+    if (stressTimerRef.current !== null) {
+      clearInterval(stressTimerRef.current);
+      stressTimerRef.current = null;
+    }
+    if (stressSampleRef.current !== null) {
+      clearInterval(stressSampleRef.current);
+      stressSampleRef.current = null;
+    }
+    const cur = useGameStore.getState().stressReport;
+    if (cur.running) {
+      setStressReport({ ...cur, running: false });
+    }
+  };
+
+  const resetStressTest = () => {
+    stopStressTest();
+    stressStateRef.current = {
+      fpsSum: 0,
+      flowSum: 0,
+      peakFps: 0,
+      peakFlow: 0,
+      samples: 0,
+    };
+    setStressReport({
+      running: false,
+      unitCount: 0,
+      peakFps: 0,
+      avgFps: 0,
+      peakFlowMs: 0,
+      avgFlowMs: 0,
+      samples: 0,
+    });
+  };
 
   const chartW = 700;
   const chartH = 220;
@@ -249,6 +405,31 @@ export default function Console() {
           <div className="space-y-6">
             <Card title="参数调节" icon={Gauge}>
               <div className="space-y-5">
+                <div className="space-y-3">
+                  <div className="text-xs uppercase tracking-widest text-gray-500">
+                    单位数量预设
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <PresetButton
+                      label="1k"
+                      icon={Users}
+                      active={unitCount === 1000}
+                      onClick={() => handleUnitCountChange(1000)}
+                    />
+                    <PresetButton
+                      label="5k"
+                      icon={Users}
+                      active={unitCount === 5000}
+                      onClick={() => handleUnitCountChange(5000)}
+                    />
+                    <PresetButton
+                      label="10k"
+                      icon={Users}
+                      active={unitCount === 10000}
+                      onClick={() => handleUnitCountChange(10000)}
+                    />
+                  </div>
+                </div>
                 <Slider
                   label="单位数量"
                   value={unitCount}
@@ -259,7 +440,7 @@ export default function Console() {
                 <Slider
                   label="流场更新频率"
                   value={flowUpdateHz}
-                  onChange={setFlowUpdateHz}
+                  onChange={(v) => handleParamChange('flowUpdateHz', v)}
                   min={1}
                   max={120}
                   unit=" Hz"
@@ -267,14 +448,14 @@ export default function Console() {
                 <Slider
                   label="增量更新阈值"
                   value={incrementalThreshold}
-                  onChange={setIncrementalThreshold}
+                  onChange={(v) => handleParamChange('incrementalThreshold', v)}
                   min={1}
                   max={256}
                 />
                 <Slider
                   label="单位分离强度"
                   value={separationStrength}
-                  onChange={setSeparationStrength}
+                  onChange={(v) => handleParamChange('separationStrength', v)}
                   min={0}
                   max={200}
                   unit="%"
@@ -282,11 +463,95 @@ export default function Console() {
                 <Slider
                   label="移动速度倍率"
                   value={unitSpeed}
-                  onChange={setUnitSpeed}
+                  onChange={(v) => handleParamChange('speedMultiplier', v)}
                   min={25}
                   max={300}
                   unit="%"
                 />
+              </div>
+            </Card>
+
+            <Card title="压力测试" icon={Zap}>
+              <div className="space-y-4">
+                <div className="grid grid-cols-3 gap-2">
+                  <PresetButton
+                    label="1k 测试"
+                    icon={Play}
+                    active={stressReport.running && stressReport.unitCount === 1000}
+                    onClick={() => startStressTest(1000)}
+                  />
+                  <PresetButton
+                    label="5k 测试"
+                    icon={Play}
+                    active={stressReport.running && stressReport.unitCount === 5000}
+                    onClick={() => startStressTest(5000)}
+                  />
+                  <PresetButton
+                    label="10k 测试"
+                    icon={Play}
+                    active={stressReport.running && stressReport.unitCount === 10000}
+                    onClick={() => startStressTest(10000)}
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    onClick={stopStressTest}
+                    className="flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 text-sm text-gray-300"
+                  >
+                    <Pause className="w-4 h-4" />
+                    停止
+                  </button>
+                  <button
+                    onClick={resetStressTest}
+                    className="flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 text-sm text-gray-300"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    重置
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="bg-white/5 rounded-lg px-3 py-2 space-y-1">
+                    <div className="text-[10px] uppercase tracking-widest text-gray-500">
+                      FPS 峰值
+                    </div>
+                    <div className="text-lg font-mono font-semibold text-green-400">
+                      {stressReport.peakFps.toFixed(0)}
+                    </div>
+                  </div>
+                  <div className="bg-white/5 rounded-lg px-3 py-2 space-y-1">
+                    <div className="text-[10px] uppercase tracking-widest text-gray-500">
+                      FPS 平均
+                    </div>
+                    <div className="text-lg font-mono font-semibold text-green-300">
+                      {stressReport.avgFps.toFixed(1)}
+                    </div>
+                  </div>
+                  <div className="bg-white/5 rounded-lg px-3 py-2 space-y-1">
+                    <div className="text-[10px] uppercase tracking-widest text-gray-500">
+                      Flow ms 峰值
+                    </div>
+                    <div className="text-lg font-mono font-semibold text-cyan-400">
+                      {stressReport.peakFlowMs.toFixed(2)}
+                    </div>
+                  </div>
+                  <div className="bg-white/5 rounded-lg px-3 py-2 space-y-1">
+                    <div className="text-[10px] uppercase tracking-widest text-gray-500">
+                      Flow ms 平均
+                    </div>
+                    <div className="text-lg font-mono font-semibold text-cyan-300">
+                      {stressReport.avgFlowMs.toFixed(2)}
+                    </div>
+                  </div>
+                  <div className="bg-white/5 rounded-lg px-3 py-2 space-y-1 col-span-2">
+                    <div className="text-[10px] uppercase tracking-widest text-gray-500">
+                      样本数 / 状态
+                    </div>
+                    <div className="text-lg font-mono font-semibold text-amber-300">
+                      {stressReport.samples}
+                      {stressReport.running ? ' · 采集中…' : ' · 已停止'}
+                    </div>
+                  </div>
+                </div>
               </div>
             </Card>
 
@@ -541,4 +806,8 @@ export default function Console() {
       </div>
     </div>
   );
+}
+
+function useGameStoreStore() {
+  return useGameStore((s) => s.setStressReport);
 }

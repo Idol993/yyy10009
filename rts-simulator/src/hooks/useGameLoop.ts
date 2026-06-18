@@ -45,14 +45,18 @@ export function useGameLoop() {
 
       const sabLayout = getEngineSabLayout();
       const units = getEngineUnits();
+      const state = useGameStore.getState();
+      const simParams = state.simParams;
 
       if (sabLayout && units.length > 0) {
         const obstacles = sabLayout.obstacles;
         const flowDirs = sabLayout.flowDirs;
-        updateUnits(units, dt, flowDirs, obstacles);
+        updateUnits(units, dt, flowDirs, obstacles, {
+          separationStrength: simParams.separationStrength,
+          speedMultiplier: simParams.speedMultiplier,
+        });
       }
 
-      const state = useGameStore.getState();
       renderer.render({ ...state, units }, sabLayout?.buffer ?? null);
 
       frameCount++;

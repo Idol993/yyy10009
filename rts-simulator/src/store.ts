@@ -1,5 +1,16 @@
 import { create } from 'zustand';
-import type { GameState, Unit, Building, Camera, ToolMode, Point, PerfMetrics } from './engine/types';
+import type {
+  GameState,
+  Unit,
+  Building,
+  Camera,
+  ToolMode,
+  Point,
+  PerfMetrics,
+  FlowStats,
+  SimParams,
+  StressTestReport,
+} from './engine/types';
 import type { SharedBufferLayout } from './engine/shared-buffer';
 import { createUnits, selectUnitsInRect as selectInRect } from './engine/unit-system';
 
@@ -11,6 +22,9 @@ type StoreState = GameState & {
   setUnits: (units: Unit[]) => void;
   setBuildings: (buildings: Building[]) => void;
   setPerf: (partial: Partial<PerfMetrics>) => void;
+  setFlowStats: (stats: FlowStats) => void;
+  setSimParams: (partial: Partial<SimParams>) => void;
+  setStressReport: (partial: Partial<StressTestReport>) => void;
   addBuilding: (b: Omit<Building, 'id'>) => void;
   removeBuilding: (id: number) => void;
   findBuildingAt: (x: number, y: number) => Building | undefined;
@@ -29,6 +43,23 @@ type StoreState = GameState & {
 const initialUnits = createUnits(400);
 initialUnits.forEach((u) => (u.selected = false));
 
+const defaultSimParams: SimParams = {
+  flowUpdateHz: 60,
+  incrementalThreshold: 32,
+  separationStrength: 50,
+  speedMultiplier: 100,
+};
+
+const defaultStressReport: StressTestReport = {
+  running: false,
+  unitCount: 0,
+  peakFps: 0,
+  avgFps: 0,
+  peakFlowMs: 0,
+  avgFlowMs: 0,
+  samples: 0,
+};
+
 const useGameStore = create<StoreState>((set, get) => ({
   camera: { x: 2048, y: 2048, zoom: 1.0 },
   toolMode: 'select' as ToolMode,
@@ -39,6 +70,9 @@ const useGameStore = create<StoreState>((set, get) => ({
   targetPoint: null as Point | null,
   showFlowField: false,
   jpsEnabled: true,
+  flowStats: null as FlowStats | null,
+  simParams: { ...defaultSimParams },
+  stressReport: { ...defaultStressReport },
   sabLayout: null as SharedBufferLayout | null,
   workerReady: false,
 
@@ -47,6 +81,9 @@ const useGameStore = create<StoreState>((set, get) => ({
   setUnits: (units) => set({ units }),
   setBuildings: (buildings) => set({ buildings }),
   setPerf: (partial) => set((state) => ({ perf: { ...state.perf, ...partial } })),
+  setFlowStats: (stats) => set({ flowStats: stats }),
+  setSimParams: (partial) => set((state) => ({ simParams: { ...state.simParams, ...partial } })),
+  setStressReport: (partial) => set((state) => ({ stressReport: { ...state.stressReport, ...partial } })),
   addBuilding: (b) =>
     set((state) => ({
       buildings: [

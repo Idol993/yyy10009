@@ -10,6 +10,13 @@ let jpsV: Uint32Array | null = null;
 const dirtyTiles = new Set<string>();
 const performanceMetrics = { flowTime: 0, pathTime: 0, jpsTime: 0 };
 
+let simParams = {
+  flowUpdateHz: 60,
+  incrementalThreshold: 32,
+  separationStrength: 50,
+  speedMultiplier: 100,
+};
+
 const COST_INFINITY = 1e30;
 const DX = new Int8Array([1, 1, 0, -1, -1, -1, 0, 1]);
 const DY = new Int8Array([0, 1, 1, 1, 0, -1, -1, -1]);
@@ -447,6 +454,13 @@ self.onmessage = (e: MessageEvent) => {
       self.postMessage({ type: 'INIT_OK', timestamp: Date.now() });
       break;
     }
+    case 'SET_PARAMS': {
+      if (msg.params) {
+        simParams = { ...simParams, ...msg.params };
+      }
+      self.postMessage({ type: 'PARAMS_SET', timestamp: Date.now() });
+      break;
+    }
     case 'SET_OBSTACLE': {
       const { x, y, isObstacle } = msg;
       const i = idx(x, y);
@@ -510,13 +524,46 @@ self.onmessage = (e: MessageEvent) => {
 
       runDijkstraBbox(minX, minY, maxX, maxY, targets, bboxCosts, bboxDirs, costs, dirs, false);
 
+      let reachableCount = 0;
+      let unreachableCount = 0;
+      let obstacleCount = 0;
+      for (let y = minY; y <= maxY; y++) {
+        for (let x = minX; x <= maxX; x++) {
+          const i = idx(x, y);
+          if (obs[i] !== 0) obstacleCount++;
+          else if (costs[i] < COST_INFINITY && dirs[i] >= 0) reachableCount++;
+          else unreachableCount++;
+        }
+      }
+
       const t1 = performance.now();
       performanceMetrics.flowTime = t1 - t0;
       const dirtySize = dirtyTiles.size;
       dirtyTiles.clear();
+      const tx0 = targets.length > 0 ? targets[0].x : 0;
+      const ty0 = targets.length > 0 ? targets[0].y : 0;
       self.postMessage({
         type: 'FLOW_FIELD_READY',
-        data: { targets: targets.length, timeMs: t1 - t0, dirty: dirtySize, tiles: bboxSize, bbox: { minX, minY, maxX, maxY } },
+        data: {
+          targets: targets.length,
+          timeMs: t1 - t0,
+          dirty: dirtySize,
+          tiles: bboxSize,
+          bbox: { minX, minY, maxX, maxY },
+          stats: {
+            targetX: tx0,
+            targetY: ty0,
+            bboxMinX: minX,
+            bboxMinY: minY,
+            bboxMaxX: maxX,
+            bboxMaxY: maxY,
+            reachableCount,
+            unreachableCount,
+            obstacleCount,
+            computeTimeMs: t1 - t0,
+            lastUpdated: Date.now(),
+          },
+        },
         timestamp: Date.now(),
       });
       break;

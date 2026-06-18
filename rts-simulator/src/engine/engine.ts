@@ -1,7 +1,7 @@
 import { createSharedBuffer } from './shared-buffer';
 import type { SharedBufferLayout } from './shared-buffer';
 import { createUnits } from './unit-system';
-import type { Building, Unit } from './types';
+import type { Building, Unit, FlowStats, SimParams } from './types';
 import useGameStore from '../store';
 
 const MAP_SIZE = 4096;
@@ -13,6 +13,8 @@ type EngineState = {
   units: Unit[];
   buildings: Building[];
   listeners: Set<() => void>;
+  lastTargets: Array<{ x: number; y: number }>;
+  pendingUnitCount: number | null;
 };
 
 const state: EngineState = {
@@ -22,7 +24,11 @@ const state: EngineState = {
   units: [],
   buildings: [],
   listeners: new Set(),
+  lastTargets: [{ x: Math.floor(MAP_SIZE / 2), y: Math.floor(MAP_SIZE / 2) }],
+  pendingUnitCount: null,
 };
+
+let currentFlowStats: FlowStats | null = null;
 
 function notify() {
   state.listeners.forEach((fn) => {
@@ -67,6 +73,17 @@ export function subscribeEngine(listener: () => void) {
   return () => state.listeners.delete(listener);
 }
 
+export function getFlowStats() {
+  return currentFlowStats;
+}
+
+export function setSimParamsEngine(params: Partial<SimParams>) {
+  const store = useGameStore.getState();
+  const next: SimParams = { ...store.simParams, ...params };
+  store.setSimParams(next);
+  send({ type: 'SET_PARAMS', params: next });
+}
+
 export function ensureEngine(): { worker: Worker | null; sabLayout: SharedBufferLayout | null } {
   if (state.worker && state.sabLayout) {
     return { worker: state.worker, sabLayout: state.sabLayout };
@@ -89,10 +106,14 @@ export function ensureEngine(): { worker: Worker | null; sabLayout: SharedBuffer
     switch (msg.type) {
       case 'INIT_OK': {
         worker.postMessage({ type: 'PRECOMPUTE_JPS' });
+        const initialParams = store.simParams;
+        worker.postMessage({ type: 'SET_PARAMS', params: initialParams });
 
-        const units = createUnits(10000);
+        const desired = state.pendingUnitCount ?? 10000;
+        const units = createUnits(desired);
         state.units = units;
         store.setUnits(units);
+        state.pendingUnitCount = null;
 
         const buildings: Building[] = [];
         const buildingCount = 40;
@@ -131,7 +152,7 @@ export function ensureEngine(): { worker: Worker | null; sabLayout: SharedBuffer
 
         worker.postMessage({
           type: 'COMPUTE_FLOW_FIELD',
-          targets: [{ x: Math.floor(MAP_SIZE / 2), y: Math.floor(MAP_SIZE / 2) }],
+          targets: state.lastTargets,
         });
 
         state.ready = true;
@@ -146,6 +167,10 @@ export function ensureEngine(): { worker: Worker | null; sabLayout: SharedBuffer
       case 'FLOW_FIELD_READY':
       case 'INCREMENTAL_DONE': {
         store.setPerf({ flowTime: msg.data.timeMs });
+        if (msg.data.stats) {
+          currentFlowStats = msg.data.stats as FlowStats;
+          store.setFlowStats(currentFlowStats);
+        }
         break;
       }
       case 'PATH_RESULT': {
@@ -176,7 +201,7 @@ export function addBuildingEngine(b: Omit<Building, 'id'>) {
     cy: newB.y + Math.floor(newB.h / 2),
     radius: Math.max(newB.w, newB.h) + 16,
   });
-  send({ type: 'COMPUTE_FLOW_FIELD', targets: getCurrentTargets() });
+  send({ type: 'COMPUTE_FLOW_FIELD', targets: state.lastTargets });
   return newB;
 }
 
@@ -199,24 +224,24 @@ export function removeBuildingEngine(id: number) {
     cy: b.y + Math.floor(b.h / 2),
     radius: Math.max(b.w, b.h) + 16,
   });
-  send({ type: 'COMPUTE_FLOW_FIELD', targets: getCurrentTargets() });
+  send({ type: 'COMPUTE_FLOW_FIELD', targets: state.lastTargets });
 }
 
-let lastTargets: Array<{ x: number; y: number }> = [
-  { x: Math.floor(MAP_SIZE / 2), y: Math.floor(MAP_SIZE / 2) },
-];
-
 export function getCurrentTargets() {
-  return lastTargets;
+  return state.lastTargets;
 }
 
 export function setFlowTargets(targets: Array<{ x: number; y: number }>) {
-  lastTargets = targets;
+  state.lastTargets = targets;
   send({ type: 'COMPUTE_FLOW_FIELD', targets });
 }
 
 export function resizeUnits(count: number) {
-  if (!state.worker) return;
+  if (!state.worker || !state.ready) {
+    state.pendingUnitCount = count;
+    if (!state.worker) ensureEngine();
+    return;
+  }
   const newUnits = createUnits(count);
   state.units = newUnits;
   useGameStore.getState().setUnits(newUnits);
