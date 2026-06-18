@@ -234,7 +234,53 @@ function invalidateJps(cx: number, cy: number, radius: number) {
   for (let x = xStart; x <= xEnd; x++) computeJpsCol(x);
 }
 
-const DEFAULT_RADIUS = 1024;
+const DEFAULT_RADIUS = 4096;
+const INCREMENTAL_RADIUS = 256;
+
+function seedApproximateFlowGlobal(targets: Array<{ x: number; y: number }>) {
+  if (!obstacles || !flowCosts || !flowDirs) return;
+  const obs = obstacles;
+  const costs = flowCosts;
+  const dirs = flowDirs;
+  for (let y = 0; y < MAP_SIZE; y++) {
+    for (let x = 0; x < MAP_SIZE; x++) {
+      const i = idx(x, y);
+      if (obs[i] !== 0) {
+        costs[i] = COST_INFINITY;
+        dirs[i] = -1;
+        continue;
+      }
+      let bestCost = COST_INFINITY;
+      let bestDir = -1;
+      for (let t = 0; t < targets.length; t++) {
+        const tx = targets[t].x;
+        const ty = targets[t].y;
+        const dx = Math.abs(x - tx);
+        const dy = Math.abs(y - ty);
+        const approx = Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy);
+        if (approx < bestCost) {
+          bestCost = approx;
+          let ddx = 0;
+          let ddy = 0;
+          if (tx > x) ddx = 1;
+          else if (tx < x) ddx = -1;
+          if (ty > y) ddy = 1;
+          else if (ty < y) ddy = -1;
+          if (ddx === 1 && ddy === 1) bestDir = 1;
+          else if (ddx === 0 && ddy === 1) bestDir = 2;
+          else if (ddx === -1 && ddy === 1) bestDir = 3;
+          else if (ddx === -1 && ddy === 0) bestDir = 4;
+          else if (ddx === -1 && ddy === -1) bestDir = 5;
+          else if (ddx === 0 && ddy === -1) bestDir = 6;
+          else if (ddx === 1 && ddy === -1) bestDir = 7;
+          else if (ddx === 1 && ddy === 0) bestDir = 0;
+        }
+      }
+      costs[i] = bestCost;
+      dirs[i] = bestDir;
+    }
+  }
+}
 
 function seedApproximateFlow(targets: Array<{ x: number; y: number }>, minX: number, minY: number, maxX: number, maxY: number, costs: Float32Array, dirs: Int8Array) {
   if (!obstacles) return;
@@ -435,6 +481,8 @@ self.onmessage = (e: MessageEvent) => {
       const costs = flowCosts;
       const dirs = flowDirs;
 
+      seedApproximateFlowGlobal(targets);
+
       let minX = MAP_SIZE;
       let minY = MAP_SIZE;
       let maxX = 0;
@@ -460,8 +508,7 @@ self.onmessage = (e: MessageEvent) => {
 
       seedApproximateFlow(targets, minX, minY, maxX, maxY, bboxCosts, bboxDirs);
 
-      const isFirstRun = costs[idx(2048, 2048)] === 0 || costs[0] === COST_INFINITY;
-      runDijkstraBbox(minX, minY, maxX, maxY, targets, bboxCosts, bboxDirs, costs, dirs, !isFirstRun);
+      runDijkstraBbox(minX, minY, maxX, maxY, targets, bboxCosts, bboxDirs, costs, dirs, false);
 
       const t1 = performance.now();
       performanceMetrics.flowTime = t1 - t0;
@@ -492,7 +539,7 @@ self.onmessage = (e: MessageEvent) => {
         break;
       }
 
-      const radius = 96;
+      const radius = INCREMENTAL_RADIUS;
       let minX = MAP_SIZE;
       let minY = MAP_SIZE;
       let maxX = 0;

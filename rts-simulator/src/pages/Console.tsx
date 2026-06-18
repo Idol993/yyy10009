@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useGameStore } from '../store';
 import { cn } from '../lib/utils';
-import { resizeUnits } from '../engine/engine';
+import { resizeUnits, ensureEngine } from '../engine/engine';
 import {
   Activity,
   Brain,
@@ -156,11 +156,21 @@ export default function Console() {
     path: [],
     jps: [],
   });
-  const [unitCount, setUnitCount] = useState(Math.min(10000, units.length || 10000));
+  const [unitCount, setUnitCount] = useState(units.length > 0 ? units.length : 10000);
   const [flowUpdateHz, setFlowUpdateHz] = useState(60);
   const [incrementalThreshold, setIncrementalThreshold] = useState(32);
   const [separationStrength, setSeparationStrength] = useState(50);
   const [unitSpeed, setUnitSpeed] = useState(100);
+
+  useEffect(() => {
+    ensureEngine();
+  }, []);
+
+  useEffect(() => {
+    if (units.length > 0 && units.length !== unitCount) {
+      setUnitCount(units.length);
+    }
+  }, [units.length, unitCount]);
 
   const handleUnitCountChange = (v: number) => {
     setUnitCount(v);
